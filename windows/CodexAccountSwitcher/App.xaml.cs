@@ -48,6 +48,9 @@ public partial class App : Application
         try {
             var dataPath = Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_HOME")
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Codex Account Switcher");
+#if RESUME_PREVIEW
+            dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Codex Resume Preview");
+#endif
             var updatesRoot = Path.Combine(dataPath, "updates");
             var cleanupStagingDir = ArgValue(e.Args, "--cleanup-update");
             var cleanupWaitPid = int.TryParse(ArgValue(e.Args, "--wait-pid"), out var parsedWaitPid) ? parsedWaitPid : (int?)null;
@@ -112,7 +115,9 @@ public partial class App : Application
                 native.AutomaticallyCheckUpdates = false;
                 MessageBox.Show("新版启动失败，已回退并暂停自动更新。");
             }
+#if !RESUME_PREVIEW
             _ = MonitorUpdatesAsync(native, window, updatesRoot);
+#endif
         } catch (Exception ex) {
             if (e.Args.Contains("--cleanup-update")) { Shutdown(1); return; }
             MessageBox.Show(ex.Message, "Codex Account Switcher", MessageBoxButton.OK, MessageBoxImage.Error);
