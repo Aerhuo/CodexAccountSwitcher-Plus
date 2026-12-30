@@ -2,7 +2,7 @@
 
 Windows x64 上的 Codex 桌面版账号与工作区管理工具。基于 [liuzhao1225 的 Codex Account Switcher](https://github.com/liuzhao1225/codex-account-switcher) 开发，由 Aerhuo 独立维护。与 OpenAI 无隶属关系。
 
-[**下载最新版 Windows x64**](https://github.com/Aerhuo/CodexAccountSwitcher-Plus-Releases/releases/latest/download/Codex-Account-Switcher-windows-x64.exe) · [版本说明与 SHA-256](https://github.com/Aerhuo/CodexAccountSwitcher-Plus-Releases/releases/latest) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+[**下载最新版 Windows x64**](https://github.com/Aerhuo/CodexAccountSwitcher-Plus/releases/latest/download/Codex-Account-Switcher-windows-x64.exe) · [版本说明与 SHA-256](https://github.com/Aerhuo/CodexAccountSwitcher-Plus/releases/latest) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
 ## 开始使用
 
@@ -35,4 +35,4 @@ Get-FileHash .\Codex-Account-Switcher-windows-x64.exe -Algorithm SHA256
 
 脚本编译 Swift 后端，再打包 WPF 前端，在 windows/artifacts 中生成 EXE 和校验文件。若找不到运行库，请用 -SwiftRuntimeDirectory 指定包含 Foundation.dll 的 Swift x64 运行库目录。重新分发前请核对实际打包的 DLL 和对应许可。
 
-本仓库包含 Windows 版本源码。v1.4.1 的源码快照见 [source-v1.4.1](https://github.com/Aerhuo/CodexAccountSwitcher-Plus-Releases/tree/source-v1.4.1)。公开构建使用本仓库的项目元数据，不提供私有签名密钥。自行发布分支时请关闭自动更新或更换 WindowsUpdater.cs 中的仓库、更新地址和验证公钥，避免新版本覆盖自己的改动。
+本仓库包含 Windows 版本源码。v1.4.1 的源码快照见 [source-v1.4.1](https://github.com/Aerhuo/CodexAccountSwitcher-Plus/tree/source-v1.4.1)。公开构建使用本仓库的项目元数据，不提供私有签名密钥。自行发布分支时请关闭自动更新或更换 WindowsUpdater.cs 中的仓库、更新地址和验证公钥，避免新版本覆盖自己的改动。
