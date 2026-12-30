@@ -38,8 +38,8 @@ public sealed partial class MainWindow : Window
         renderQueued=true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{renderQueued=false;OnExternalChanged();}));
     }
-    internal bool UpdateBusy => watch != null || checkingResume || IsBusy || runningWarm || finding || spareBusy || State.IsAddingAccount || page is "note" or "remove" or "switch";
-    public bool IsBusy => relogin!=null || stopping || client.State.IsMutating || editingWarm || installingSpaces;
+    internal bool UpdateBusy => checkingResume || IsBusy || runningWarm || finding || spareBusy || State.IsAddingAccount || page is "note" or "remove" or "switch";
+    public bool IsBusy => ResumeRunning || relogin!=null || stopping || client.State.IsMutating || editingWarm || installingSpaces;
     public string CurrentPage => page;
     internal string DataPath => dataPath;
     private AccountSnapshot State => client.State;
@@ -125,7 +125,10 @@ public sealed partial class MainWindow : Window
     private async Task Run(string command, Guid? id = null, bool? value = null, string? language = null,
         Guid? targetAccountID = null, string? provider = null)
     {
-        if(stopping||installingSpaces||relogin!=null)return;if(runningWarm && command is "switch" or "remove" or "add" or "register"){localError="请先停止预热，再操作账号。";Render(true);return;} try {
+        if(stopping||installingSpaces||relogin!=null||ResumeRunning)return;
+        if(command is "switch" or "remove" or "add" or "register" && watch!=null)
+            StopResume("账号操作已取消自动续答等待。");
+        if(runningWarm && command is "switch" or "remove" or "add" or "register"){localError="请先停止预热，再操作账号。";Render(true);return;} try {
             if(command=="remove"&&id.HasValue)RememberKey(id.Value);
             await client.CommandAsync(command, id, value, language, targetAccountID, provider);
             if(command=="remove"&&id.HasValue&&!State.Accounts.Any(r=>r.Profile.Id==id.Value))HideAfterRemoval(id.Value);
@@ -684,7 +687,7 @@ public sealed partial class MainWindow : Window
         settings.Children.Add(reminderRow);
         var notice=Text("开启后同时检查当前工作区的各个额度周期。提前 5 个百分点预警，达到设定值再提醒一次。",11,muted:true);
         notice.TextWrapping=TextWrapping.Wrap;settings.Children.Add(notice);
-#if RESUME_PREVIEW || RESUME_INTEGRATED
+#if RESUME_PREVIEW
         settings.Children.Add(Text("自动续答测试版 · 更新已禁用"));
         body.Children.Add(settings);
 #else

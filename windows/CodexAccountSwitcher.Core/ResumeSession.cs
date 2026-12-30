@@ -39,9 +39,10 @@ public sealed record ResumeSession(Guid Id, string Title, DateTimeOffset Updated
         return Directory.EnumerateFiles(root,mask,SearchOption.AllDirectories).Single();
     }
 
-    public record Status(string Directory, long Length, string Event);
+    public record Status(string Directory, long Length, string Event, string? Interruption=null);
     public Status Inspect(string file)
     {
+        SecureFiles.RejectLinks(file);
         using var reader = Open(file);
         long size = reader.BaseStream.Length;
         using var meta = JsonDocument.Parse(reader.ReadLine() ?? "");
@@ -59,6 +60,7 @@ public sealed record ResumeSession(Guid Id, string Title, DateTimeOffset Updated
             reader.BaseStream.Seek(-512 * 1024,SeekOrigin.End);
             reader.ReadLine();
         }
+        string? interruption=null;
         var state = "unknown";
         while (reader.ReadLine() is { } line)
         {
@@ -77,9 +79,11 @@ public sealed record ResumeSession(Guid Id, string Title, DateTimeOffset Updated
                     || message.Contains("hit your usage limit",StringComparison.OrdinalIgnoreCase)
                     || message.Contains("usage limit reached",StringComparison.OrdinalIgnoreCase)
                     ? "quota" : "other";
+                interruption=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(line)));
             }
         }
         if (reader.BaseStream.Length != size) throw new IOException();
-        return new(cwd,size,state);
+        return new(cwd,size,state,state=="quota"?interruption:null);
     }
 }

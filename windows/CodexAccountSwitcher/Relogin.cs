@@ -66,6 +66,7 @@ public sealed partial class MainWindow
     private async Task LoginAgain(AccountRow row){
         if(!CanLogin||row.Profile.IsAntigravity)return;
         if(string.IsNullOrWhiteSpace(row.Profile.Email)){loginMessage="无法核对邮箱，已保留原登录。";Render(true);return;}
+        if(watch!=null)StopResume("重新登录已取消自动续答等待。");
         var profile=row.Profile;
         var active=State.IsActive(profile);
         var siblings=State.Accounts.Where(r=>!r.Profile.IsAntigravity&&r.Profile.Id!=profile.Id&&

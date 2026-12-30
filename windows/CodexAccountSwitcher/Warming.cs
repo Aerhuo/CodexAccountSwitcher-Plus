@@ -216,7 +216,7 @@ partial class MainWindow {
     warmCaption="正在停止预热…";warmStop.Cancel();OnExternalChanged();
  }
  internal async Task StopBackground(){
-    stopping=true;warmTimer.Stop();spaceTimer.Stop();shutdown.Cancel();StopWarm();
+    stopping=true;resumeTimer.Stop();warmTimer.Stop();spaceTimer.Stop();shutdown.Cancel();StopWarm();
     for(int i=0;i<160&&(runningWarm||spareBusy||finding||relogin!=null);i++)await Task.Delay(50);
  }
  private string cliFile;

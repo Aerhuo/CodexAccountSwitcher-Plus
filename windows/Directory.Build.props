@@ -4,9 +4,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>1.4.2</Version>
+    <Version>1.5.0</Version>
     <Authors>Zhao Liu; Aerhuo</Authors>
     <Copyright>Copyright (c) 2026 liuzhao1225</Copyright>
-    <RepositoryUrl>https://github.com/Aerhuo/CodexAccountSwitcher-Plus-Releases</RepositoryUrl>
+    <RepositoryUrl>https://github.com/Aerhuo/CodexAccountSwitcher-Plus</RepositoryUrl>
   </PropertyGroup>
 </Project>

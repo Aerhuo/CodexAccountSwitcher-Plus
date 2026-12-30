@@ -99,7 +99,7 @@ public partial class App : Application
             if(!launchedInBackground){window.Content=new System.Windows.Controls.TextBlock{Text="正在载入账号…",Margin=new Thickness(28)};window.Show();window.Activate();}
             bool initialSettings = !File.Exists(Path.Combine(dataPath,"settings.json")); await client.InitializeAsync(); if(initialSettings) await client.CommandAsync("fiveHour", value:true);
             if(exiting)return;
-            window.QuotaAlert+=DisplayQuotaAlert;window.SupplementChanged+=RefreshTray; window.InitWarm(); window.InitSpaces(); window.RefreshIfVisible();
+            window.QuotaAlert+=DisplayQuotaAlert;window.SupplementChanged+=RefreshTray; window.InitWarm(); window.RestoreResume(); window.InitSpaces(); window.RefreshIfVisible();
 #if RESUME_PREVIEW || RESUME_INTEGRATED
             if (!launchedInBackground && Guid.TryParse(ArgValue(e.Args, "--select-session"), out var selected))
                 window.ShowResume(selected);
@@ -119,7 +119,7 @@ public partial class App : Application
                 native.AutomaticallyCheckUpdates = false;
                 MessageBox.Show("新版启动失败，已回退并暂停自动更新。");
             }
-#if !RESUME_PREVIEW && !RESUME_INTEGRATED
+#if !RESUME_PREVIEW
             _ = MonitorUpdatesAsync(native, window, updatesRoot);
 #endif
         } catch (Exception ex) {
@@ -323,6 +323,8 @@ public partial class App : Application
         if(exiting||updatingRestart)return;
         if(native?.CanCancelInstall==true) native.CancelUpdate();
         else if(native?.IsInstalling==true){MessageBox.Show("更新正在安装，请等安装完成。");return;}
+        if(window?.ResumeRunning==true&&MessageBox.Show("自动续答仍在执行。退出后后台任务可能继续运行，切号可能打断它。仍要退出吗？",
+            "退出切号器",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         if(window?.NeedsSafeExit==true){
             if(MessageBox.Show("正在更新工作区或操作账号，退出可能中断切换。仍要退出吗？","退出切号器",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         }
