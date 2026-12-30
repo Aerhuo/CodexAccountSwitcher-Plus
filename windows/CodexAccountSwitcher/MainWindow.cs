@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
         renderQueued=true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{renderQueued=false;OnExternalChanged();}));
     }
-    internal bool UpdateBusy => IsBusy || runningWarm || finding || spareBusy || State.IsAddingAccount || page is "note" or "remove" or "switch";
+    internal bool UpdateBusy => watch != null || checkingResume || IsBusy || runningWarm || finding || spareBusy || State.IsAddingAccount || page is "note" or "remove" or "switch";
     public bool IsBusy => relogin!=null || stopping || client.State.IsMutating || editingWarm || installingSpaces;
     public string CurrentPage => page;
     internal string DataPath => dataPath;
@@ -154,6 +154,7 @@ public sealed partial class MainWindow : Window
 
     private void Render(bool preserveScroll = false)
     {
+        if (page == "resume" && resumeLabel?.IsLoaded == true && preserveScroll) return;
         pendingBackgroundRender = false;
         var previousOffset = preserveScroll ? scrollViewer?.VerticalOffset ?? 0 : 0;
         activeComboBoxes.Clear();
@@ -182,6 +183,7 @@ public sealed partial class MainWindow : Window
             commands.Children.Add(settings);
             var heading = Pair(Text("工作区", 19, bold: true), commands);
             heading.Margin = new Thickness(20, 14, 20, 8); body.Children.Add(heading);
+            AddResumeShortcut(body);
             if (plans!=null && Profiles().Length>0) {
                 var rows=Profiles().Where(a=>!Hidden(a)).ToArray();
                 int enabled=rows.Count(a=>plans.Get(WarmKey(a)).Mode!=0);
@@ -209,13 +211,14 @@ public sealed partial class MainWindow : Window
             var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 16, 20, 16) };
             header.Children.Add(Button("", () => Navigate(page=="remove"||page=="note"&&!fromCompact ? "manage" : "accounts"), "\uE72B"));
             AutomationProperties.SetName(header.Children[0], T("back"));
-            var title = target != null && page is "switch" or "remove"
+            var title = page == "resume" ? "自动续答" : target != null && page is "switch" or "remove"
                 ? T(page + "_title").Replace("%@", target.Profile.ConfirmationTitle)
                 : T(page switch { "settings" => "settings", "note" => "edit_account_note", _ => "accounts" });
             var heading = Text(title, 20, bold: true); heading.Margin = new Thickness(12, 0, 0, 0); header.Children.Add(heading);
             body.Children.Add(header);
         }
         if (page is "switch" or "remove") Confirmation(body);
+        else if (page == "resume") BuildResumePage(body);
         else if (page == "settings") Settings(body);
         else if (page == "note" && target is { } edited) EditNote(body, edited.Profile);
         else Accounts(body, page == "manage");
@@ -660,6 +663,7 @@ public sealed partial class MainWindow : Window
         language.SelectionChanged += (_, _) => { if (language.SelectedIndex >= 0) _ = Run("language", language: languages[language.SelectedIndex]); };
         var languageRow = Pair(Text(T("language")), language); languageRow.Height = 48; settings.Children.Add(languageRow);
         var experimentHeading = Text(T("settings_automation"), 14, bold: true); experimentHeading.Margin = new Thickness(0, 20, 0, 0); settings.Children.Add(experimentHeading);
+        settings.Children.Add(Button("自动续答 · 选择对话", ShowResume));
         Toggle(T("auto_reset"), State.Settings.AutoResetEnabled, value => _ = Run("autoReset", value: value));
         var experimentHint = Text(T("auto_reset_hint"), 10.5, muted: true); experimentHint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(experimentHint);
         settings.Children.Add(Button(T("open_reset_log"), () => {
@@ -680,6 +684,10 @@ public sealed partial class MainWindow : Window
         settings.Children.Add(reminderRow);
         var notice=Text("开启后同时检查当前工作区的各个额度周期。提前 5 个百分点预警，达到设定值再提醒一次。",11,muted:true);
         notice.TextWrapping=TextWrapping.Wrap;settings.Children.Add(notice);
+#if RESUME_PREVIEW || RESUME_INTEGRATED
+        settings.Children.Add(Text("自动续答测试版 · 更新已禁用"));
+        body.Children.Add(settings);
+#else
         var heading = Text(T("settings_updates"), 14, bold: true); heading.Margin = new Thickness(0, 20, 0, 0); settings.Children.Add(heading);
         Toggle("自动更新 Plus", native.AutomaticallyCheckUpdates, value => {
             native.AutomaticallyCheckUpdates = value;
@@ -698,6 +706,7 @@ public sealed partial class MainWindow : Window
         check.IsEnabled = native.CanCancelInstall || (!native.IsInstalling && !native.IsChecking && !UpdateBusy);
         var hint = Text(hintText, 10.5, muted: true); hint.Margin = new Thickness(0, 0, 0, 12); hint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(hint); settings.Children.Add(Rule());
         var version = Pair(Text(T("current_version").Replace("%@", native.Version), 12), check); version.Margin = new Thickness(0, 12, 0, 0); settings.Children.Add(version); body.Children.Add(settings);
+#endif
     }
 }
 
