@@ -154,6 +154,7 @@ public sealed partial class MainWindow : Window
 
     private void Render(bool preserveScroll = false)
     {
+        if (page == "resume" && resumeLabel?.IsLoaded == true && preserveScroll) return;
         pendingBackgroundRender = false;
         var previousOffset = preserveScroll ? scrollViewer?.VerticalOffset ?? 0 : 0;
         activeComboBoxes.Clear();
@@ -182,6 +183,7 @@ public sealed partial class MainWindow : Window
             commands.Children.Add(settings);
             var heading = Pair(Text("工作区", 19, bold: true), commands);
             heading.Margin = new Thickness(20, 14, 20, 8); body.Children.Add(heading);
+            AddResumeShortcut(body);
             if (plans!=null && Profiles().Length>0) {
                 var rows=Profiles().Where(a=>!Hidden(a)).ToArray();
                 int enabled=rows.Count(a=>plans.Get(WarmKey(a)).Mode!=0);
@@ -209,13 +211,14 @@ public sealed partial class MainWindow : Window
             var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 16, 20, 16) };
             header.Children.Add(Button("", () => Navigate(page=="remove"||page=="note"&&!fromCompact ? "manage" : "accounts"), "\uE72B"));
             AutomationProperties.SetName(header.Children[0], T("back"));
-            var title = target != null && page is "switch" or "remove"
+            var title = page == "resume" ? "自动续答" : target != null && page is "switch" or "remove"
                 ? T(page + "_title").Replace("%@", target.Profile.ConfirmationTitle)
                 : T(page switch { "settings" => "settings", "note" => "edit_account_note", _ => "accounts" });
             var heading = Text(title, 20, bold: true); heading.Margin = new Thickness(12, 0, 0, 0); header.Children.Add(heading);
             body.Children.Add(header);
         }
         if (page is "switch" or "remove") Confirmation(body);
+        else if (page == "resume") BuildResumePage(body);
         else if (page == "settings") Settings(body);
         else if (page == "note" && target is { } edited) EditNote(body, edited.Profile);
         else Accounts(body, page == "manage");
@@ -681,8 +684,8 @@ public sealed partial class MainWindow : Window
         settings.Children.Add(reminderRow);
         var notice=Text("开启后同时检查当前工作区的各个额度周期。提前 5 个百分点预警，达到设定值再提醒一次。",11,muted:true);
         notice.TextWrapping=TextWrapping.Wrap;settings.Children.Add(notice);
-#if RESUME_PREVIEW
-        settings.Children.Add(Text("自动续答预览版 · 更新已禁用"));
+#if RESUME_PREVIEW || RESUME_INTEGRATED
+        settings.Children.Add(Text("自动续答测试版 · 更新已禁用"));
         body.Children.Add(settings);
 #else
         var heading = Text(T("settings_updates"), 14, bold: true); heading.Margin = new Thickness(0, 20, 0, 0); settings.Children.Add(heading);

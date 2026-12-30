@@ -100,7 +100,7 @@ public partial class App : Application
             bool initialSettings = !File.Exists(Path.Combine(dataPath,"settings.json")); await client.InitializeAsync(); if(initialSettings) await client.CommandAsync("fiveHour", value:true);
             if(exiting)return;
             window.QuotaAlert+=DisplayQuotaAlert;window.SupplementChanged+=RefreshTray; window.InitWarm(); window.InitSpaces(); window.RefreshIfVisible();
-#if RESUME_PREVIEW
+#if RESUME_PREVIEW || RESUME_INTEGRATED
             if (!launchedInBackground && Guid.TryParse(ArgValue(e.Args, "--select-session"), out var selected))
                 window.ShowResume(selected);
 #endif
@@ -119,7 +119,7 @@ public partial class App : Application
                 native.AutomaticallyCheckUpdates = false;
                 MessageBox.Show("新版启动失败，已回退并暂停自动更新。");
             }
-#if !RESUME_PREVIEW
+#if !RESUME_PREVIEW && !RESUME_INTEGRATED
             _ = MonitorUpdatesAsync(native, window, updatesRoot);
 #endif
         } catch (Exception ex) {

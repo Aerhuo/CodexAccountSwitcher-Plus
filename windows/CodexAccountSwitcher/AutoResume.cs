@@ -23,6 +23,7 @@ public sealed partial class MainWindow
     void ReportResume(string text)
     {
         resumeStatus = text;
+        if (homeStatus != null) homeStatus.Text = ResumeSummary();
         if (resumeLabel != null) resumeLabel.Text = text;
     }
 
@@ -33,55 +34,79 @@ public sealed partial class MainWindow
         ReportResume(text);
     }
 
+    Guid? selectedResume;
+    string? draftPrompt;
+    TextBlock? homeStatus;
+
+    string ResumeSummary() => watch != null ? "等待中" : checkingResume ? "正在检查" :
+        resumeStatus == "未启用" ? "未启用" : "查看状态";
+
+    void AddResumeShortcut(StackPanel body)
+    {
+        homeStatus = Text(ResumeSummary(),14,muted:true);
+        var entry = Pair(Text("自动续答",16,bold:true),homeStatus);
+        var open = Button("",ShowResume);
+        open.Content = entry;
+        open.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        open.HorizontalAlignment = HorizontalAlignment.Stretch;
+        open.Margin = new Thickness(20,0,20,8);
+        open.ToolTip = "选择对话、查看状态或取消等待";
+        System.Windows.Automation.AutomationProperties.SetName(open,"自动续答");
+        body.Children.Add(open);
+    }
+
     void ShowResume() => ShowResume(null);
-    internal async void ShowResume(Guid? selected)
+
+    internal void ShowResume(Guid? selected)
+    {
+        selectedResume = watch?.Session.Id ?? selected ?? selectedResume;
+        Navigate("resume");
+    }
+
+    async void BuildResumePage(StackPanel body)
     {
         var home = Environment.GetEnvironmentVariable("CODEX_HOME") ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
-        var dialog = new Window {
-            Owner=this, Title="自动续答", FontSize=17, Width=Math.Min(730,SystemParameters.WorkArea.Width),
-            Height=Math.Min(650,SystemParameters.WorkArea.Height), MinWidth=420, MinHeight=330,
-            WindowStartupLocation=WindowStartupLocation.CenterScreen };
-        dialog.SetResourceReference(BackgroundProperty, "Surface");
-        var layout = new DockPanel { Margin=new Thickness(24,18,24,18) };
-        dialog.Content = layout;
+        var panel = new StackPanel { Margin=new Thickness(20,0,20,18) };
+        System.Windows.Documents.TextElement.SetFontSize(panel,16);
+        body.Children.Add(panel);
         var buttons = new System.Windows.Controls.Primitives.UniformGrid {
-            Rows=1, Margin=new Thickness(0,14,0,0) };
-        DockPanel.SetDock(buttons,Dock.Bottom);
-        layout.Children.Add(buttons);
-        var panel = new StackPanel { Margin=new Thickness(0,0,10,0) };
-        layout.Children.Add(new ScrollViewer { Content=panel, VerticalScrollBarVisibility=ScrollBarVisibility.Auto });
-        TextBlock Heading(string title) => new() { Text=title, FontSize=18,
+            Rows=1, Margin=new Thickness(0,4,0,10) };
+        TextBlock Heading(string title) => new() { Text=title, FontSize=16,
             FontWeight=FontWeights.SemiBold, Margin=new Thickness(0,10,0,6) };
         resumeLabel = new TextBlock { Text=resumeStatus, TextWrapping=TextWrapping.Wrap,
             FontWeight=FontWeights.SemiBold, Padding=new Thickness(14,10,14,10) };
         resumeLabel.SetResourceReference(TextBlock.BackgroundProperty,"Selected");
         panel.Children.Add(resumeLabel);
         panel.Children.Add(Heading("选择本机对话（最近 100 条）"));
-        var list = new ComboBox { MinHeight=42, MaxDropDownHeight=300, FontSize=17 };
+        var list = new ComboBox { MinHeight=42, MaxDropDownHeight=300, FontSize=16 };
         panel.Children.Add(list);
         var detail = new TextBlock { TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,6,0,0) };
         list.SelectionChanged += (_,_) => detail.Text = list.SelectedItem is ResumeSession item
             ? item.Title + Environment.NewLine + item.Id : "";
         panel.Children.Add(detail);
         panel.Children.Add(Heading("恢复后发送的指令"));
-        var prompt = new TextBox { Text=watch?.Prompt ?? "继续上次因额度中断的工作。先检查进度，已完成则停止。遵守原权限，遇到需要确认的事项请暂停。",
-            FontSize=17, Padding=new Thickness(8), TextWrapping=TextWrapping.Wrap,
-            VerticalScrollBarVisibility=ScrollBarVisibility.Auto, Height=96, MaxLength=500 };
+        var prompt = new TextBox { Text=watch?.Prompt ?? draftPrompt ?? "继续上次因额度中断的工作。先检查进度，已完成则停止。遵守原权限，遇到需要确认的事项请暂停。",
+            FontSize=16, Padding=new Thickness(8), TextWrapping=TextWrapping.Wrap,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto, Height=106, MaxLength=500 };
         panel.Children.Add(prompt);
+        prompt.TextChanged += (_,_) => draftPrompt=prompt.Text;
+        list.SelectionChanged += (_,_) => selectedResume=(list.SelectedItem as ResumeSession)?.Id;
         var manual = new CheckBox { Content=new TextBlock { Text="我确认已因额度耗尽中断，即使缺少错误记录也等待恢复",
-            TextWrapping=TextWrapping.Wrap, FontSize=17 }, Margin=new Thickness(0,12,0,8) };
+            TextWrapping=TextWrapping.Wrap, FontSize=16 }, Margin=new Thickness(0,12,0,8) };
         panel.Children.Add(manual);
-        panel.Children.Add(new TextBlock { TextWrapping=TextWrapping.Wrap, LineHeight=25,
-            Text="每 30 秒检查一次。额度可用后只续答一次，会消耗额度。请保持切号器运行，退出会取消等待。取消等待不会终止已启动的任务。" });
-        var start = new Button { Content="开始等待", FontSize=18, Height=46, Margin=new Thickness(0,0,6,0) };
-        var cancel = new Button { Content="取消等待", FontSize=18, Height=46, Margin=new Thickness(6,0,0,0) };
+        panel.Children.Add(buttons);
+        panel.Children.Add(new TextBlock { TextWrapping=TextWrapping.Wrap, LineHeight=22,
+            Text="每 30 秒检查，恢复后续答一次并消耗额度。退出会取消等待，不会终止已启动的任务。" });
+        var start = new Button { Content="开始等待", HorizontalAlignment=HorizontalAlignment.Stretch, FontSize=16, Height=42, Margin=new Thickness(0,0,6,0) };
+        var cancel = new Button { Content="取消等待", HorizontalAlignment=HorizontalAlignment.Stretch, FontSize=16, Height=42, Margin=new Thickness(6,0,0,0) };
         buttons.Children.Add(start);
         buttons.Children.Add(cancel);
+
         cancel.Click += (_,_) => { if (watch != null) StopResume("已取消等待"); };
         start.Click += async (_,_) =>
         {
-            if (checkingResume || watch != null) { MessageBox.Show(dialog,"请先取消已有等待或等当前检查和续答结束。"); return; }
+            if (checkingResume || watch != null) { MessageBox.Show(this,"请先取消已有等待或等当前检查和续答结束。"); return; }
             if (list.SelectedItem is not ResumeSession session || string.IsNullOrWhiteSpace(prompt.Text)
                 || State.ActiveAccountID is not Guid id || !State.ActiveIdentityConfirmed || IsBusy)
             { ReportResume("请选择对话、填写指令并确认当前账号已登录。"); return; }
@@ -90,7 +115,7 @@ public sealed partial class MainWindow
             {
                 var file = await Task.Run(() => session.Locate(home));
                 var snapshot = await Task.Run(() => session.Inspect(file));
-                if (!dialog.IsVisible || State.ActiveAccountID != id || !Equals(list.SelectedItem, session)) return;
+                if (!panel.IsVisible || State.ActiveAccountID != id || !Equals(list.SelectedItem, session)) return;
                 if (manual.IsChecked == true && snapshot.Event is "ended" or "other")
                 { ReportResume("对话已结束或有其他错误，未启用。"); return; }
                 watch = new(session,file,id,prompt.Text.Trim(),snapshot.Length,manual.IsChecked==true,clock());
@@ -106,12 +131,12 @@ public sealed partial class MainWindow
         try {
             var recent = await Task.Run(() => ResumeSession.Recent(home));
             list.ItemsSource = recent;
-            list.SelectedItem = recent.FirstOrDefault(x => x.Id == (watch?.Session.Id ?? selected));
+            list.SelectedItem = recent.FirstOrDefault(x => x.Id == (watch?.Session.Id ?? selectedResume));
             if (recent.Length == 0) ReportResume("没有找到本机对话，请先在 Codex 中开启对话。");
         }
         catch (Exception) { ReportResume("无法读取本机 Codex 对话索引。"); }
-        if (!stopping) dialog.ShowDialog();
-        resumeLabel=null;
+
+
     }
 
     async void CheckResume(object? sender, EventArgs args)
@@ -171,6 +196,6 @@ public sealed partial class MainWindow
             if (watch==null) ReportResume(process.ExitCode==0?"续答已返回，请查看原对话。":"续答失败，请检查 CLI 登录和项目权限。");
         }
         catch (Exception) { if (ReferenceEquals(watch, job) || watch==null) StopResume("无法验证对话或执行续答，已停止。"); }
-        finally { checkingResume=false; }
+        finally { checkingResume=false; if (homeStatus != null) homeStatus.Text=ResumeSummary(); }
     }
 }
