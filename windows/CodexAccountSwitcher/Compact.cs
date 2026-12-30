@@ -152,7 +152,7 @@ public sealed partial class MainWindow {
         right.Children.Add(more); panel.Children.Add(Pair(left,right));
         if(showMail){var mail=Text(Mail(p),11,muted:true);mail.ToolTip=mail.Text;panel.Children.Add(mail);}
         var other=ValidOther(row);
-        if(NeedsLogin(row))panel.Children.Add(Text(row.WorkspaceReverted?"登录对应其他空间，请重新选择工作区":"登录需要更新，请重新登录此工作区",11,muted:true));
+        if(NeedsLogin(row))panel.Children.Add(Text(row.WorkspaceReverted?"登录对应其他空间，请重新选择工作区":"登录已过期。同账号登录一次后会尝试恢复其他工作区",11,muted:true));
         if(!row.WorkspaceReverted && other!=null){
             ShowOtherQuota(panel,p);
             panel.ToolTip="按实际返回周期显示 · "+spare[p.Id].Stamp.ToLocalTime().ToString("HH:mm")+" 更新";

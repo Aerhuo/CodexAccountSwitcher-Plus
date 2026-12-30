@@ -57,11 +57,19 @@ public sealed partial class MainWindow
         var bar=Pair(line,b);bar.Margin=new Thickness(14,8,14,8);
         body.Children.Add(bar);
     }
+    private void ClearLoginFailure(Profile profile){
+            loginFailed.Remove(profile.Id);lastAttempt.Remove(profile.Id);directQuota.Remove(profile.Id);spare.Remove(profile.Id);spareFailed.Remove(profile.Id);planChecks.Remove(profile.Id);warmView.Remove(profile.Id);
+            if(plans!=null && plans.Get(WarmKey(profile)) is {} rule && rule.Result=="登录过期，请重新登录"){
+                rule.Result="已重新登录";try{plans.Save();}catch{}
+            }
+    }
     private async Task LoginAgain(AccountRow row){
         if(!CanLogin||row.Profile.IsAntigravity)return;
         if(string.IsNullOrWhiteSpace(row.Profile.Email)){loginMessage="无法核对邮箱，已保留原登录。";Render(true);return;}
         var profile=row.Profile;
         var active=State.IsActive(profile);
+        var siblings=State.Accounts.Where(r=>!r.Profile.IsAntigravity&&r.Profile.Id!=profile.Id&&
+            string.Equals(r.Profile.Email,profile.Email,StringComparison.OrdinalIgnoreCase)&&NeedsLogin(r)).ToArray();
         using var request=CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
         request.CancelAfter(TimeSpan.FromMinutes(10));
         var token=request.Token;
@@ -72,6 +80,8 @@ public sealed partial class MainWindow
         try{
             var home=Environment.GetEnvironmentVariable("CODEX_HOME")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
             var targetLogin=await Task.Run(()=>new ReloginTarget(dataPath,home,profile,active),token);
+            var scan=new WorkspaceDiscovery(dataPath,cliFile);
+            foreach(var sibling in siblings)scan.PrepareRepair(home,sibling.Profile,State.IsActive(sibling.Profile));
             var runtime=await Task.Run(()=>HostRuntime.Resolve(Assembly.GetExecutingAssembly()),token);
             SecureFiles.CreatePrivateDirectory(temp);
             var isolated=Path.Combine(temp,"home");
@@ -97,11 +107,30 @@ public sealed partial class MainWindow
             if(State.IsActive(profile)!=active||State.IsAddingAccount||runningWarm)throw new IOException();
             savingLogin=true;loginMessage="身份已核对，正在更新登录…";Render(true);
             await ((App)Application.Current).ReplaceLogin(runtime,dataPath,targetLogin,bytes,token);
-            loginFailed.Remove(profile.Id);lastAttempt.Remove(profile.Id);directQuota.Remove(profile.Id);spare.Remove(profile.Id);spareFailed.Remove(profile.Id);planChecks.Remove(profile.Id);warmView.Remove(profile.Id);
-            if(plans!=null && plans.Get(WarmKey(profile)) is {} rule && rule.Result=="登录过期，请重新登录"){
-                rule.Result="已重新登录";try{plans.Save();}catch{}
-            }
+            ClearLoginFailure(profile);
             loginMessage="已重新登录 "+Full(profile)+(active?"。若 Codex 仍提示过期，请重启 Codex。":"");
+            if(siblings.Length>0){
+                savingLogin=false;
+                loginMessage="已重新登录，正在恢复同账号的其他工作区…";Render(true);
+                try{
+                    if(!File.Exists(cliFile)){
+                        var desktop=await DesktopController.DiscoverAsync(token);
+                        cliFile=Path.Combine(Path.GetDirectoryName(desktop.Executable)!,"resources","codex.exe");
+                    }
+                    await scan.Scan(false,stop:token,onlySource:profile.Id,cliOverride:cliFile);
+                    token.ThrowIfCancellationRequested();
+                    if(scan.HasChanges){
+                        savingLogin=true;Render(true);
+                        await ((App)Application.Current).InstallSpaces(scan,dataPath,token);
+                        spaceNames=scan.Names;
+                    }
+                }catch{ /* The selected login has already committed. Report partial recovery below. */ }
+                foreach(var sibling in siblings.Where(r=>scan.Repaired.Contains(r.Profile.Id)))ClearLoginFailure(sibling.Profile);
+                int remaining=siblings.Length-scan.Repaired.Count;
+                loginMessage=$"已重新登录，另恢复 {scan.Repaired.Count} 个工作区。"+
+                    (remaining>0?$"还有 {remaining} 个未恢复，请同步工作区或单独授权。":"")+
+                    (active||siblings.Any(r=>State.IsActive(r.Profile)&&scan.Repaired.Contains(r.Profile.Id))?"若 Codex 仍提示过期，请重启 Codex。":"");
+            }
         }catch(OperationCanceledException){loginMessage="登录已取消或超时。";}
         catch(InvalidOperationException ex) when(ex.Message.StartsWith("邮箱或工作区",StringComparison.Ordinal)){loginMessage=ex.Message;}
         catch{loginMessage=savingLogin?"登录更新未能确认，请刷新后检查。":"未完成登录，原记录未改动。请确认登录的邮箱及工作区后重试。";}

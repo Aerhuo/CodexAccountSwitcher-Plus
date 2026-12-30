@@ -18,6 +18,14 @@ internal sealed class WorkspaceDiscovery(string root,string cli)
 {
     internal readonly Dictionary<Guid,SpaceName> Names=new();
     internal readonly List<SpaceAddition> Additions=new();
+    private readonly Dictionary<Guid,ReloginTarget> targets=new();
+    private readonly List<(Guid Id,SpaceAddition Item)> repairs=new();
+    internal readonly HashSet<Guid> Repaired=new();
+    internal bool HasChanges=>Additions.Count>0||repairs.Count>0;
+    internal void PrepareRepair(string home,Profile profile,bool active){
+        try{targets[profile.Id]=new ReloginTarget(root,home,profile,active);}
+        catch{Errors++;}
+    }
     internal int Missing, Errors, Verified;
     internal readonly HashSet<string> Seen=new(StringComparer.OrdinalIgnoreCase);
     internal readonly HashSet<string> Known=new(StringComparer.OrdinalIgnoreCase);
@@ -39,33 +47,34 @@ internal sealed class WorkspaceDiscovery(string root,string cli)
     private static Guid Id(JsonNode n)=>Guid.Parse(Str(n,"id"));
     private static bool Codex(JsonNode? n)=>n!=null&&Str(n,"provider") is "" or "codex"&&Str(n,"email").Length>0&&Str(n,"accountID").Length>0;
     private static void Require(bool ok){if(!ok)throw new InvalidDataException();}
-    internal async Task Scan(bool manual,Action<int,int>? progress=null,bool verifyAll=false,CancellationToken stop=default){
+    internal async Task Scan(bool manual,Action<int,int>? progress=null,bool verifyAll=false,CancellationToken stop=default,Guid? onlySource=null,string? cliOverride=null){
         if(!File.Exists(Registry))return;
         var rows=Load(Registry)["accounts"]!.AsArray().OfType<JsonNode>().Where(Codex).ToArray();
         foreach(var r in rows)Known.Add(Key(Str(r,"email"),Str(r,"accountID")));
         var cached=ReadNames(root);
         foreach(var r in rows)if(cached.TryGetValue(Id(r),out var info))Names[Id(r)]=info;
         var ignored=Path.Combine(root,"workspace-hidden-v1.json");
-        if(!manual&&File.Exists(ignored))foreach(var k in Load(ignored).AsArray())Seen.Add(k!.ToString());
+        if(!manual&&onlySource==null&&File.Exists(ignored))foreach(var k in Load(ignored).AsArray())Seen.Add(k!.ToString());
         using var gate=new SemaphoreSlim(SynchronizationContext.Current==null?1:2);
-        var groups=rows.GroupBy(r=>Str(r,"email"),StringComparer.OrdinalIgnoreCase).ToArray();
+        var groups=rows.Where(r=>onlySource==null||Id(r)==onlySource).GroupBy(r=>Str(r,"email"),StringComparer.OrdinalIgnoreCase).ToArray();
         int count=0;
         await Task.WhenAll(groups.Select(async group=>{
-            await gate.WaitAsync();
+            await gate.WaitAsync(stop);
             try{
-                foreach(var r in group.OrderBy(x=>Names.ContainsKey(Id(x)))){
-                    try{stop.ThrowIfCancellationRequested();await Inspect(r,rows,verifyAll,stop);return;}catch{}
+                foreach(var r in group.OrderBy(x=>targets.ContainsKey(Id(x))).ThenBy(x=>Names.ContainsKey(Id(x)))){
+                    try{stop.ThrowIfCancellationRequested();await Inspect(r,rows,verifyAll,stop,onlySource!=null,cliOverride??cli);return;}catch(OperationCanceledException) when(stop.IsCancellationRequested){throw;}catch{}
                 }
                 Errors++;
             }finally{gate.Release();progress?.Invoke(++count,groups.Length);}
         }));
     }
-    private async Task Inspect(JsonNode source,JsonNode[] rows,bool verifyAll,CancellationToken token){
+    private async Task Inspect(JsonNode source,JsonNode[] rows,bool verifyAll,CancellationToken token,bool repairOnly,string executable){
         var id=Id(source);var email=Str(source,"email");
         var original=Load(Path.Combine(Home(id),"auth.json"));
         var tokens=original["tokens"]!;
         Require(Same(Str(tokens,"account_id"),Str(source,"accountID"))&&Str(tokens,"access_token").Length>0);
         // The isolated CLI cannot rotate the saved sign-in's refresh token.
+        var sourceRefresh=Str(tokens,"refresh_token");
         tokens["refresh_token"]="";
         var temp=Path.Combine(root,"space-"+Guid.NewGuid().ToString("N"));
         SecureFiles.CreatePrivateDirectory(temp);
@@ -76,7 +85,7 @@ internal sealed class WorkspaceDiscovery(string root,string cli)
             File.WriteAllText(Path.Combine(temp,"config.toml"),config);
             string auth=Path.Combine(temp,"auth.json");
             SecureFiles.AtomicWrite(auth,JsonSerializer.SerializeToUtf8Bytes(original));
-            var psi=new ProcessStartInfo(cli,"app-server --listen stdio://"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardInputEncoding=new UTF8Encoding(false),StandardOutputEncoding=Encoding.UTF8,WorkingDirectory=temp};
+            var psi=new ProcessStartInfo(executable,"app-server --listen stdio://"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardInputEncoding=new UTF8Encoding(false),StandardOutputEncoding=Encoding.UTF8,WorkingDirectory=temp};
             psi.Environment["CODEX_HOME"]=temp;
             foreach(var k in new[]{"OPENAI_API_KEY","CODEX_ACCESS_TOKEN","OPENAI_BASE_URL","CODEX_API_KEY"})psi.Environment.Remove(k);
             using var p=Process.Start(psi)!;p.ErrorDataReceived+=(s,e)=>{};p.BeginErrorReadLine();
@@ -108,6 +117,8 @@ internal sealed class WorkspaceDiscovery(string root,string cli)
                     token.ThrowIfCancellationRequested();var account=Str(w,"accountId");if(account.Length==0)continue;
                     var k=Key(email,account);if(!Seen.Add(k))continue;
                     var existing=rows.FirstOrDefault(r=>Same(Str(r,"email"),email)&&Same(Str(r,"accountID"),account));
+                    bool repair=existing!=null&&Id(existing)!=id&&targets.ContainsKey(Id(existing));
+                    if(repairOnly&&!repair)continue;
                     bool personal=Str(w,"kind")=="personal";
                     string title=personal?"个人空间":Str(w,"name").Trim();
                     if(title.Length==0)title="团队 "+account[..Math.Min(6,account.Length)];
@@ -115,7 +126,7 @@ internal sealed class WorkspaceDiscovery(string root,string cli)
                     var name=new SpaceName(title,plan,personal);
                     if(existing!=null)Names[Id(existing)]=name;
                     if(w["isDeactivated"]?.GetValue<bool>()==true||w["canAccessWithSession"]?.GetValue<bool>()!=true){Missing++;continue;}
-                    if(existing!=null&&!verifyAll&&!Same(account,selected))continue;
+                    if(existing!=null&&!repair&&!verifyAll&&!Same(account,selected))continue;
                     try{
                         if(!Same(account,selected)){
                             var sw=await Call("accountSession/switch",new{accountId=account,sessionId=Str(session,"sessionId"),allowBrowserLogin=false});
@@ -127,21 +138,30 @@ internal sealed class WorkspaceDiscovery(string root,string cli)
                         var snapshot=Load(auth);
                         Require(Same(Str(snapshot["tokens"],"account_id"),account)&&Str(snapshot["tokens"],"access_token").Length>0);
                         name=name with {Plan=Str(read["account"],"planType")};
-                        if(existing!=null)Names[Id(existing)]=name;
+                        if(existing!=null){
+                            Names[Id(existing)]=name;
+                            if(repair){
+                                Require(sourceRefresh.Length>0);
+                                snapshot["tokens"]!["refresh_token"]=sourceRefresh;
+                                repairs.Add((Id(existing),new(id,email,account,Str(tokens,"access_token"),snapshot,name)));
+                            }
+                        }
                         else Additions.Add(new(id,email,account,Str(tokens,"access_token"),snapshot,name));
                         if(verifyAll){
                             var limits=(await Call("account/rateLimits/read",new{}))["rateLimits"];
                             if(limits?["primary"]?["usedPercent"]!=null)Verified++;
                         }
-                    }catch{Errors++;if(p.HasExited)break;}
+                    }catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+                    catch{Errors++;if(p.HasExited)break;}
                 }
             }finally{try{p.StandardInput.Close();if(!await Task.Run(()=>p.WaitForExit(700)))p.Kill(true);}catch{}}
         }finally{try{SecureFiles.DeleteOwnedDirectory(root,temp);}catch{}}
     }
-    internal int Commit(){
+    internal int Commit(CancellationToken stop=default){
         var registry=Load(Registry);var rows=registry["accounts"]!.AsArray();
         var created=new List<string>();
         try{
+            stop.ThrowIfCancellationRequested();
             foreach(var item in Additions){
                 if(rows.OfType<JsonNode>().Any(r=>Codex(r)&&Same(Str(r,"email"),item.Email)&&Same(Str(r,"accountID"),item.Account)))continue;
                 var source=rows.OfType<JsonNode>().FirstOrDefault(r=>Id(r)==item.Parent&&Same(Str(r,"email"),item.Email));
@@ -159,6 +179,16 @@ internal sealed class WorkspaceDiscovery(string root,string cli)
             }
             SaveNames();
             if(created.Count>0)SecureFiles.AtomicWrite(Registry,JsonSerializer.SerializeToUtf8Bytes(registry));
+            foreach(var (id,item) in repairs){
+                try{
+                    var source=rows.OfType<JsonNode>().Single(r=>Id(r)==item.Parent&&Codex(r)&&Same(Str(r,"email"),item.Email));
+                    var current=Load(Path.Combine(Home(item.Parent),"auth.json"))["tokens"]!;
+                    Require(Same(Str(current,"account_id"),Str(source,"accountID"))&&
+                        Str(current,"access_token")==item.Source&&Str(current,"refresh_token")==Str(item.Login["tokens"],"refresh_token"));
+                    targets[id].Repair(item.Account,JsonSerializer.SerializeToUtf8Bytes(item.Login),stop);
+                    Repaired.Add(id);
+                }catch{Errors++;}
+            }
             return created.Count;
         }catch{
             foreach(var path in created)try{SecureFiles.DeleteOwnedDirectory(Path.Combine(root,"accounts"),path);}catch{}

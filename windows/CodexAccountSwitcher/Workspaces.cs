@@ -14,14 +14,14 @@ using CodexAccountSwitcher.Core;
 namespace CodexAccountSwitcher;
 
 public partial class App {
-    internal async Task<int> InstallSpaces(WorkspaceDiscovery scan,string root){
+    internal async Task<int> InstallSpaces(WorkspaceDiscovery scan,string root,System.Threading.CancellationToken stop=default){
         if(client==null||window==null||exiting||updatingRestart)throw new InvalidOperationException();
         var runtime=await Task.Run(()=>HostRuntime.Resolve(Assembly.GetExecutingAssembly()));
         if(exiting)throw new OperationCanceledException();
         var old=client;
         old.Changed-=RefreshTray;old.LowUsage-=ShowLowUsageNotification;
         await old.DisposeAsync();
-        try{return await Task.Run(scan.Commit);}
+        try{return await Task.Run(()=>scan.Commit(stop));}
         finally{
             if(!exiting){client=new CoreClient(runtime,root);
             window.Rebind(client);
@@ -77,7 +77,7 @@ public sealed partial class MainWindow {
         var button=Button("同步工作区",()=>_ = SyncSpaces(true));
         button.Padding=new Thickness(9,3,9,3);button.MinHeight=28;
         button.IsEnabled &= !finding&&!State.IsAddingAccount;
-        button.ToolTip="重新查找可访问的个人空间和团队，包括从本机移除的工作区。不会切换当前登录。";
+        button.ToolTip="查找可访问的个人空间和团队，恢复同账号已过期的工作区。不会切换当前登录。";
         var bar=Pair(line,button);bar.Margin=new Thickness(20,0,20,8);body.Children.Add(bar);
     }
     async Task SyncSpaces(bool manual){
@@ -92,19 +92,24 @@ public sealed partial class MainWindow {
             if(!File.Exists(cliFile))throw new IOException();
             _ = LoadSpare();
             var scan=new WorkspaceDiscovery(dataPath,cliFile);
+            var expired=State.Accounts.Where(r=>manual&&!r.Profile.IsAntigravity&&NeedsLogin(r)).ToArray();
+            var home=Environment.GetEnvironmentVariable("CODEX_HOME")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
+            foreach(var r in expired)scan.PrepareRepair(home,r.Profile,State.IsActive(r.Profile));
             await scan.Scan(manual,(i,n)=>{spaceStatus=$"正在同步工作区  {i}/{n}";OnExternalChanged();},stop:shutdown.Token);
             if(before!=Fingerprint()||runningWarm||IsBusy||State.IsAddingAccount||page is "note" or "remove" or "switch"){
                 nextScan=DateTime.UtcNow.AddMinutes(1);spaceStatus="账号状态已变，稍后重试";return;
             }
             int count=0;
-            if(scan.Additions.Count>0){
-                installingSpaces=true;spaceStatus="正在保存新工作区…";OnExternalChanged();
-                count=await ((App)Application.Current).InstallSpaces(scan,dataPath);
+            if(scan.HasChanges){
+                installingSpaces=true;spaceStatus="正在保存工作区…";OnExternalChanged();
+                count=await ((App)Application.Current).InstallSpaces(scan,dataPath,shutdown.Token);
+                foreach(var r in expired.Where(r=>scan.Repaired.Contains(r.Profile.Id)))ClearLoginFailure(r.Profile);
                 priorSet=Fingerprint();
             }else scan.SaveNames();
             spaceNames=scan.Names;
             int n=Profiles().Select(a=>a.Email??a.Id.ToString()).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             spaceStatus=$"{n} 个账号 · {Profiles().Length} 个工作区"+(count>0?$" · 新增 {count}":"");
+            if(expired.Length>0)spaceStatus+=$" · 恢复 {scan.Repaired.Count}/{expired.Length}";
             if(scan.Missing>0)spaceStatus+=$" · {scan.Missing} 个不可用或需授权";
             if(scan.Errors>0){spaceStatus+=$" · {scan.Errors} 项待重试";nextScan=DateTime.UtcNow.AddMinutes(20);}
             installingSpaces=false;
