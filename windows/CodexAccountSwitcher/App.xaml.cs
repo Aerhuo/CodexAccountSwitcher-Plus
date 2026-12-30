@@ -100,6 +100,10 @@ public partial class App : Application
             bool initialSettings = !File.Exists(Path.Combine(dataPath,"settings.json")); await client.InitializeAsync(); if(initialSettings) await client.CommandAsync("fiveHour", value:true);
             if(exiting)return;
             window.QuotaAlert+=DisplayQuotaAlert;window.SupplementChanged+=RefreshTray; window.InitWarm(); window.InitSpaces(); window.RefreshIfVisible();
+#if RESUME_PREVIEW
+            if (!launchedInBackground && Guid.TryParse(ArgValue(e.Args, "--select-session"), out var selected))
+                window.ShowResume(selected);
+#endif
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
             if (!launchedInBackground && window.IsVisible) window.RefreshUsage();
             if (cleanupStagingDir != null && Directory.Exists(cleanupStagingDir) &&

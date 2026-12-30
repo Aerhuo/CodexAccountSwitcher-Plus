@@ -33,31 +33,51 @@ public sealed partial class MainWindow
         ReportResume(text);
     }
 
-    async void ShowResume()
+    void ShowResume() => ShowResume(null);
+    internal async void ShowResume(Guid? selected)
     {
         var home = Environment.GetEnvironmentVariable("CODEX_HOME") ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
-        var dialog = new Window { Owner=this, Title="自动续答", Width=560, Height=425,
-            WindowStartupLocation=WindowStartupLocation.CenterOwner, ResizeMode=ResizeMode.NoResize };
-        var panel = new StackPanel { Margin=new Thickness(22) };
-        dialog.Content = panel;
-        panel.Children.Add(new TextBlock { Text="选择本机对话（最近 100 条）" });
-        var list = new ComboBox { Height=32, Margin=new Thickness(0,6,0,10) };
-        panel.Children.Add(list);
-        var prompt = new TextBox { Text="继续上次因额度中断的工作。先检查进度，已完成则停止。遵守原权限，遇到需要确认的事项请暂停。",
-            TextWrapping=TextWrapping.Wrap, Height=60, MaxLength=500 };
-        panel.Children.Add(prompt);
-        var manual = new CheckBox { Content="我已确认此对话因额度耗尽中断，日志缺少错误时也等待恢复",
-            Margin=new Thickness(0,12,0,8) };
-        panel.Children.Add(manual);
-        panel.Children.Add(new TextBlock { TextWrapping=TextWrapping.Wrap,
-            Text="请确认对话属于当前账号。每 30 秒检查选中会话，确认额度可用后仅续答一次，会消耗额度。保持切号器运行，退出即取消。取消等待不会终止已启动的任务。" });
-        resumeLabel = new TextBlock { Text=resumeStatus, TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,10,0,10),Height=48 };
+        var dialog = new Window {
+            Owner=this, Title="自动续答", FontSize=17, Width=Math.Min(730,SystemParameters.WorkArea.Width),
+            Height=Math.Min(650,SystemParameters.WorkArea.Height), MinWidth=420, MinHeight=330,
+            WindowStartupLocation=WindowStartupLocation.CenterScreen };
+        dialog.SetResourceReference(BackgroundProperty, "Surface");
+        var layout = new DockPanel { Margin=new Thickness(24,18,24,18) };
+        dialog.Content = layout;
+        var buttons = new System.Windows.Controls.Primitives.UniformGrid {
+            Rows=1, Margin=new Thickness(0,14,0,0) };
+        DockPanel.SetDock(buttons,Dock.Bottom);
+        layout.Children.Add(buttons);
+        var panel = new StackPanel { Margin=new Thickness(0,0,10,0) };
+        layout.Children.Add(new ScrollViewer { Content=panel, VerticalScrollBarVisibility=ScrollBarVisibility.Auto });
+        TextBlock Heading(string title) => new() { Text=title, FontSize=18,
+            FontWeight=FontWeights.SemiBold, Margin=new Thickness(0,10,0,6) };
+        resumeLabel = new TextBlock { Text=resumeStatus, TextWrapping=TextWrapping.Wrap,
+            FontWeight=FontWeights.SemiBold, Padding=new Thickness(14,10,14,10) };
+        resumeLabel.SetResourceReference(TextBlock.BackgroundProperty,"Selected");
         panel.Children.Add(resumeLabel);
-        var start = new Button { Content="开始等待", Height=32 };
-        var cancel = new Button { Content="取消等待", Height=32, Margin=new Thickness(0,6,0,0) };
-        panel.Children.Add(start);
-        panel.Children.Add(cancel);
+        panel.Children.Add(Heading("选择本机对话（最近 100 条）"));
+        var list = new ComboBox { MinHeight=42, MaxDropDownHeight=300, FontSize=17 };
+        panel.Children.Add(list);
+        var detail = new TextBlock { TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,6,0,0) };
+        list.SelectionChanged += (_,_) => detail.Text = list.SelectedItem is ResumeSession item
+            ? item.Title + Environment.NewLine + item.Id : "";
+        panel.Children.Add(detail);
+        panel.Children.Add(Heading("恢复后发送的指令"));
+        var prompt = new TextBox { Text=watch?.Prompt ?? "继续上次因额度中断的工作。先检查进度，已完成则停止。遵守原权限，遇到需要确认的事项请暂停。",
+            FontSize=17, Padding=new Thickness(8), TextWrapping=TextWrapping.Wrap,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto, Height=96, MaxLength=500 };
+        panel.Children.Add(prompt);
+        var manual = new CheckBox { Content=new TextBlock { Text="我确认已因额度耗尽中断，即使缺少错误记录也等待恢复",
+            TextWrapping=TextWrapping.Wrap, FontSize=17 }, Margin=new Thickness(0,12,0,8) };
+        panel.Children.Add(manual);
+        panel.Children.Add(new TextBlock { TextWrapping=TextWrapping.Wrap, LineHeight=25,
+            Text="每 30 秒检查一次。额度可用后只续答一次，会消耗额度。请保持切号器运行，退出会取消等待。取消等待不会终止已启动的任务。" });
+        var start = new Button { Content="开始等待", FontSize=18, Height=46, Margin=new Thickness(0,0,6,0) };
+        var cancel = new Button { Content="取消等待", FontSize=18, Height=46, Margin=new Thickness(6,0,0,0) };
+        buttons.Children.Add(start);
+        buttons.Children.Add(cancel);
         cancel.Click += (_,_) => { if (watch != null) StopResume("已取消等待"); };
         start.Click += async (_,_) =>
         {
@@ -83,7 +103,12 @@ public sealed partial class MainWindow
             catch (Exception) { ReportResume("无法核对本地对话或项目目录，请检查记录后重试。"); }
             finally { start.IsEnabled=cancel.IsEnabled=true; }
         };
-        try { list.ItemsSource = await Task.Run(() => ResumeSession.Recent(home)); }
+        try {
+            var recent = await Task.Run(() => ResumeSession.Recent(home));
+            list.ItemsSource = recent;
+            list.SelectedItem = recent.FirstOrDefault(x => x.Id == (watch?.Session.Id ?? selected));
+            if (recent.Length == 0) ReportResume("没有找到本机对话，请先在 Codex 中开启对话。");
+        }
         catch (Exception) { ReportResume("无法读取本机 Codex 对话索引。"); }
         if (!stopping) dialog.ShowDialog();
         resumeLabel=null;
