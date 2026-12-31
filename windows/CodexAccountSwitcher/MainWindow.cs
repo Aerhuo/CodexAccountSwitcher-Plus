@@ -39,7 +39,7 @@ public sealed partial class MainWindow : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{renderQueued=false;OnExternalChanged();}));
     }
     internal bool UpdateBusy => checkingResume || IsBusy || runningWarm || finding || spareBusy || State.IsAddingAccount || page is "note" or "remove" or "switch";
-    public bool IsBusy => ResumeRunning || relogin!=null || stopping || client.State.IsMutating || editingWarm || installingSpaces;
+    public bool IsBusy => apiPanel || ResumeRunning || relogin!=null || stopping || client.State.IsMutating || editingWarm || installingSpaces;
     public string CurrentPage => page;
     internal string DataPath => dataPath;
     private AccountSnapshot State => client.State;
@@ -71,7 +71,7 @@ public sealed partial class MainWindow : Window
         Icon = System.Windows.Media.Imaging.BitmapFrame.Create(App.IconUri);
         Title = "Codex Account Switcher"; Width = 440; SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.SingleBorderWindow; ResizeMode = ResizeMode.CanMinimize;
-        Background = B("Surface"); ShowInTaskbar = true;
+        SetResourceReference(BackgroundProperty,"Surface"); ShowInTaskbar = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         MaxHeight = SystemParameters.WorkArea.Height - 24;
         client.Changed += QueueSnapshot; this.native.Changed += OnExternalChanged;
@@ -125,7 +125,12 @@ public sealed partial class MainWindow : Window
     private async Task Run(string command, Guid? id = null, bool? value = null, string? language = null,
         Guid? targetAccountID = null, string? provider = null)
     {
-        if(stopping||installingSpaces||relogin!=null||ResumeRunning)return;
+        if(stopping||installingSpaces||relogin!=null||ResumeRunning||apiPanel)return;
+        if(command=="switch"&&ExternalApi&&!runningWarm&&State.Accounts.Any(x=>x.Profile.Id==id&&!x.Profile.IsAntigravity)){
+            if(MessageBox.Show(this,"切换订阅账号将停用外部 API 并恢复原配置。继续吗？","恢复原配置",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            try{Providers.Apply(null,Environment.ProcessPath!);}
+            catch{localError="无法安全恢复原配置，已取消切号。请核对 config.toml 和备份。";Render(true);return;}
+        }
         if(command is "switch" or "remove" or "add" or "register" && watch!=null)
             StopResume("账号操作已取消自动续答等待。");
         if(runningWarm && command is "switch" or "remove" or "add" or "register"){localError="请先停止预热，再操作账号。";Render(true);return;} try {
@@ -140,6 +145,12 @@ public sealed partial class MainWindow : Window
         FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
         VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
     };
+    private void PrimaryAction(Button button){
+        var label=new TextBlock{Text=button.Content.ToString(),FontSize=13,FontWeight=FontWeights.SemiBold};
+        label.SetResourceReference(TextBlock.ForegroundProperty,"ActionInk");
+        button.Content=label;
+        button.SetResourceReference(StyleProperty,"AccentButtonStyle");
+    }
     private Button Button(string label, Action action, string? glyph = null, bool left = false)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Center };
@@ -186,7 +197,13 @@ public sealed partial class MainWindow : Window
             commands.Children.Add(settings);
             var heading = Pair(Text("工作区", 19, bold: true), commands);
             heading.Margin = new Thickness(20, 14, 20, 8); body.Children.Add(heading);
-            AddResumeShortcut(body);
+            var tools=new System.Windows.Controls.Primitives.UniformGrid{Rows=1,Margin=new Thickness(20,0,20,8)};
+            var api=Button(ExternalApi?"API 管理 · 已启用":"API 管理",OpenApi,"\uE774");
+            api.HorizontalAlignment=HorizontalAlignment.Stretch;
+            api.Margin=new Thickness(0,0,4,0);api.MinHeight=34;
+            tools.Children.Add(api);
+            AddResumeShortcut(tools);
+            body.Children.Add(tools);
             if (plans!=null && Profiles().Length>0) {
                 var rows=Profiles().Where(a=>!Hidden(a)).ToArray();
                 int enabled=rows.Count(a=>plans.Get(WarmKey(a)).Mode!=0);

@@ -270,7 +270,8 @@ partial class MainWindow {
   await WarmBatch(batch,true);
  }
  async Task WarmBatch(Profile[] entries,bool manual){
-  if(runningWarm||stopping)return;
+  if(runningWarm||stopping||apiPanel)return;
+  if(ExternalApi){if(manual)System.Windows.MessageBox.Show("外部 API 模式已暂停官方预热。");return;}
   using var requestStop=CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
   warmStop=requestStop;runningWarm=true;
   int sent=0,skip=0,failed=0,number=0;

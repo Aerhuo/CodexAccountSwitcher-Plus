@@ -41,6 +41,7 @@ public sealed partial class MainWindow
     {
         try{
             if(Queue.Load(clock()) is not {} job)return;
+            if(ExternalApi){StopResume("外部 API 模式已取消等待。");return;}
             var file=await Task.Run(()=>job.Session.Locate(ResumeHome));
             if(stopping||watch!=null||Queue.Load(clock())!=job)return;
             if(State.ActiveAccountID!=job.Account||!State.ActiveIdentityConfirmed||Identity(job.Account)!=job.Workspace)
@@ -71,15 +72,15 @@ public sealed partial class MainWindow
     string ResumeSummary() => ResumeRunning ? "续答中" : watch != null ? "等待中" : checkingResume ? "正在检查" :
         resumeStatus == "未启用" ? "未启用" : "查看状态";
 
-    void AddResumeShortcut(StackPanel body)
+    void AddResumeShortcut(Panel body)
     {
-        homeStatus = Text(ResumeSummary(),14,muted:true);
-        var entry = Pair(Text("自动续答",16,bold:true),homeStatus);
-        var open = Button("",ShowResume);
-        open.Content = entry;
-        open.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        open.HorizontalAlignment = HorizontalAlignment.Stretch;
-        open.Margin = new Thickness(20,0,20,8);
+        var open = Button("自动续答",ShowResume,"\uE768");
+        homeStatus=Text(ResumeSummary(),12,muted:true);
+        homeStatus.Margin=new Thickness(8,0,0,0);
+        ((StackPanel)open.Content).Children.Add(homeStatus);
+        open.HorizontalAlignment=HorizontalAlignment.Stretch;
+        open.Margin = new Thickness(4,0,0,0);
+        open.MinHeight=34;
         open.ToolTip = "选择对话、查看状态或取消等待";
         System.Windows.Automation.AutomationProperties.SetName(open,"自动续答");
         body.Children.Add(open);
@@ -89,6 +90,7 @@ public sealed partial class MainWindow
 
     internal void ShowResume(Guid? selected)
     {
+        if(ExternalApi){MessageBox.Show(this,"外部 API 模式不使用官方额度续答，请先恢复原配置。");return;}
         selectedResume = watch?.Session.Id ?? selected ?? selectedResume;
         Navigate("resume");
     }
@@ -97,41 +99,43 @@ public sealed partial class MainWindow
     {
         var home = ResumeHome;
         var panel = new StackPanel { Margin=new Thickness(20,0,20,18) };
-        System.Windows.Documents.TextElement.SetFontSize(panel,16);
+        System.Windows.Documents.TextElement.SetFontSize(panel,13);
         body.Children.Add(panel);
         var buttons = new System.Windows.Controls.Primitives.UniformGrid {
             Rows=1, Margin=new Thickness(0,4,0,10) };
-        TextBlock Heading(string title) => new() { Text=title, FontSize=16,
+        TextBlock Heading(string title) => new() { Text=title, FontSize=13,
             FontWeight=FontWeights.SemiBold, Margin=new Thickness(0,10,0,6) };
         resumeLabel = new TextBlock { Text=resumeStatus, TextWrapping=TextWrapping.Wrap,
             FontWeight=FontWeights.SemiBold, Padding=new Thickness(14,10,14,10) };
-        resumeLabel.SetResourceReference(TextBlock.BackgroundProperty,"Selected");
-        panel.Children.Add(resumeLabel);
-        panel.Children.Add(Heading("选择本机对话（最近 100 条）"));
-        var list = new ComboBox { MinHeight=42, MaxDropDownHeight=300, FontSize=16 };
+
+        panel.Children.Add(new Border{Child=resumeLabel,CornerRadius=new CornerRadius(6),Background=B("Selected")});
+        panel.Children.Add(Heading("本机对话（最近 100 条）"));
+        var list = new ComboBox { MinHeight=34, MaxDropDownHeight=300, FontSize=13 };
         panel.Children.Add(list);
-        var detail = new TextBlock { TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,6,0,0) };
+        var detail = new TextBlock { FontSize=12,Foreground=B("Muted"), TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,6,0,0) };
         list.SelectionChanged += (_,_) => detail.Text = list.SelectedItem is ResumeSession item
-            ? item.Title + Environment.NewLine + item.Id : "";
+            ? "会话 ID  "+item.Id : "";
+        detail.Visibility=Visibility.Collapsed;list.SelectionChanged+=(_,_)=>detail.Visibility=list.SelectedItem==null?Visibility.Collapsed:Visibility.Visible;
         panel.Children.Add(detail);
-        panel.Children.Add(Heading("恢复后发送的指令"));
+        panel.Children.Add(Heading("续答指令"));
         var prompt = new TextBox { Text=watch?.Prompt ?? draftPrompt ?? "继续上次因额度中断的工作。先检查进度，已完成则停止。遵守原权限，遇到需要确认的事项请暂停。",
-            FontSize=16, Padding=new Thickness(8), TextWrapping=TextWrapping.Wrap,
-            VerticalScrollBarVisibility=ScrollBarVisibility.Auto, Height=106, MaxLength=500 };
+            FontSize=13, Padding=new Thickness(8), TextWrapping=TextWrapping.Wrap,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto, Height=84,AcceptsReturn=true, MaxLength=500 };
         panel.Children.Add(prompt);
         prompt.TextChanged += (_,_) => draftPrompt=prompt.Text;
         list.SelectionChanged += (_,_) => selectedResume=(list.SelectedItem as ResumeSession)?.Id;
         var bound=State.Accounts.FirstOrDefault(r=>r.Profile.Id==State.ActiveAccountID&&!r.Profile.IsAntigravity)?.Profile;
         var confirm = new CheckBox { Content=new TextBlock {
-            Text="我确认此对话属于当前账号和工作区："+(bound==null?"未登录":Full(bound)),
-            TextWrapping=TextWrapping.Wrap, FontSize=15 }, Margin=new Thickness(0,12,0,8) };
+            Text="确认此对话属于以下账号和工作区\n"+(bound==null?"未登录":Full(bound)),
+            TextWrapping=TextWrapping.Wrap, FontSize=13 }, Margin=new Thickness(0,12,0,8) };
         list.SelectionChanged+=(_,_)=>confirm.IsChecked=false;
         panel.Children.Add(confirm);
         panel.Children.Add(buttons);
-        panel.Children.Add(new TextBlock { TextWrapping=TextWrapping.Wrap, LineHeight=22,
-            Text="每 30 秒检查，仅在明确额度中断后续答一次。指令保存在本机，重启后继续等待，最长 8 天。续答会消耗额度，并可能修改项目。" });
-        var start = new Button { Content="开始等待", HorizontalAlignment=HorizontalAlignment.Stretch, FontSize=16, Height=42, Margin=new Thickness(0,0,6,0) };
-        var cancel = new Button { Content="取消等待", HorizontalAlignment=HorizontalAlignment.Stretch, FontSize=16, Height=42, Margin=new Thickness(6,0,0,0) };
+        panel.Children.Add(new TextBlock { TextWrapping=TextWrapping.Wrap, FontSize=12,Foreground=B("Muted"),LineHeight=18,
+            Text="每 30 秒检查一次，额度恢复后只续答一次。等待最长 8 天，重启后继续。续答会消耗额度，并可能修改项目。" });
+        var start = new Button { Content="开始等待", HorizontalAlignment=HorizontalAlignment.Stretch, FontSize=13, Height=34, Margin=new Thickness(0,0,6,0) };
+        var cancel = new Button { Content="取消等待", HorizontalAlignment=HorizontalAlignment.Stretch, FontSize=13, Height=34, Margin=new Thickness(6,0,0,0) };
+        PrimaryAction(start);
         buttons.Children.Add(start);
         buttons.Children.Add(cancel);
 
@@ -179,6 +183,7 @@ public sealed partial class MainWindow
             && !State.IsMutating && !State.IsAddingAccount && !IsBusy && !runningWarm;
         try
         {
+            if(ExternalApi){StopResume("外部 API 模式已取消等待。");return;}
             if(clock()>=job.Expires){StopResume("等待已到期。");return;}
             if (!State.ActiveIdentityConfirmed || State.ActiveAccountID != job.Account)
             { StopResume("账号已变化或身份未确认，已停止。"); return; }
@@ -229,7 +234,7 @@ public sealed partial class MainWindow
             foreach(var key in new[]{"OPENAI_API_KEY","CODEX_API_KEY","CODEX_ACCESS_TOKEN","OPENAI_BASE_URL"})
                 info.Environment.Remove(key);
             info.Environment["CODEX_HOME"]=ResumeHome;
-            if(Identity(job.Account)!=job.Workspace||!Queue.Claim(job,latest,clock()))
+            if(ExternalApi||Identity(job.Account)!=job.Workspace||!Queue.Claim(job,latest,clock()))
             { StopResume("已处理过该中断或身份不匹配，未重复发送。");return; }
             ResumeRunning=true;
             StopResume("正在续答，请等待任务结束后再切换账号。");

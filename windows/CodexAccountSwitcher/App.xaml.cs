@@ -43,6 +43,18 @@ public partial class App : Application
     {
         base.OnStartup(e);
         if (!startRuntime) return;
+        if(e.Args.Length==2&&e.Args[0]=="--provider-key"){
+            try{
+                var id=Guid.Parse(e.Args[1]);
+                var store=new ApiStore(ApiStore.DefaultFolder,Environment.GetEnvironmentVariable("CODEX_HOME")??
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex"));
+                if(store.Active()!=id||!Console.IsOutputRedirected)throw new InvalidOperationException();
+                var token=store.ActiveKey(id);
+                using(var output=Console.OpenStandardOutput()){output.Write(Encoding.UTF8.GetBytes(token));output.Flush();}
+                Shutdown(0);
+            }catch{Shutdown(1);}
+            return;
+        }
         if (e.Args.Contains("--self-test")) { await SelfTestAsync(); return; }
         if (e.Args.Contains("--apply-update")) { await ApplyUpdateModeAsync(e.Args); return; }
         try {
@@ -293,6 +305,7 @@ public partial class App : Application
         if (Dispatcher.HasShutdownStarted) return;
         Dispatcher.BeginInvoke(new Action(() => {
             if (!exiting) {
+                ApplyTheme();
                 cachedTaskbarVariant = null;
                 RefreshTrayIcon();
             }
@@ -307,9 +320,9 @@ public partial class App : Application
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         return key?.GetValue("AppsUseLightTheme") is int value && value == 0;
     }
-    private void ApplyTheme() {
-        var dark = IsDark();
-        foreach (var pair in new[] { ("ListSurface", dark ? "#2D2D2D" : "#FFFFFF"), ("Surface", dark ? "#282828" : "#F5F5F5"), ("Ink", dark ? "#F5F5F5" : "#1A1A1A"),
+    private void ApplyTheme() => ApplyPalette(IsDark());
+    private void ApplyPalette(bool dark) {
+        foreach (var pair in new[] { ("ActionInk",dark ? "#101820" : "#FFFFFF"), ("ListSurface", dark ? "#2D2D2D" : "#FFFFFF"), ("Surface", dark ? "#282828" : "#F5F5F5"), ("Ink", dark ? "#F5F5F5" : "#1A1A1A"),
             ("Muted", dark ? "#BEBEBE" : "#666666"), ("Line", dark ? "#444444" : "#DDDDDD"),
             ("Accent", dark ? "#60CDFF" : "#0067C0"), ("Selected", dark ? "#293F50" : "#E2EEFA"), ("Hover", dark ? "#15FFFFFF" : "#0C000000"),
             ("Warning", dark ? "#FFB74D" : "#B25900") })
