@@ -128,34 +128,77 @@ public sealed class ApiStore(string folder,string home)
     static string Decode(byte[] data)=>new UTF8Encoding(false,true).GetString(data).TrimStart('\uFEFF');
     public Guid? Active(){
         var text=Decode(Read());
+        var id=Marker(text);
+        return id!=null&&Detached(text)?null:id;
+    }
+    public Guid? ManagedId()=>Marker(Decode(Read()));
+    static Guid? Marker(string text){
         if(!text.StartsWith(Begin,StringComparison.Ordinal)){
             if(text.Contains("[model_providers.switcher_plus]"))throw new InvalidDataException();
             return null;
         }
         return Guid.Parse(text.Split('\n')[0][Begin.Length..].Trim());
     }
-    static string Strip(string text){
+    static bool Detached(string text){
+        var end=text.IndexOf(End,StringComparison.Ordinal);
+        if(end<0)return false;
+        var m=Regex.Match(text[..end],"""(?m)^[ \t]*model_provider\s*=\s*"([a-zA-Z0-9_.-]+)"[ \t]*\r?$""");
+        return m.Success&&m.Groups[1].Value!="switcher_plus";
+    }
+    static string Strip(string text,bool restoring){
         if(!text.StartsWith(Begin,StringComparison.Ordinal))return text;
         if(text.Split('\n')[0].EndsWith('\r'))text=text.Replace("\r\n","\n");
         var end=text.IndexOf(End+"\n",StringComparison.Ordinal);
         if(end<0)throw new IOException("API 配置标记损坏，请检查备份。");
         var block=text[..end].Split('\n');
-        if(block.Length is not (5 or 6)||!block[^2].StartsWith("# hash ")||
-           block[^2][7..]!=Hash(string.Join("\n",block[1..^2])))throw new IOException("模型配置已被外部修改，请检查备份。");
+        if(block.Length is not (5 or 6)||!Regex.IsMatch(block[^2],@"^# hash [A-F0-9]{64}$"))
+            throw new InvalidOperationException("配置标记不完整，未覆盖 config.toml。请检查备份。");
+        var lines=block[1..^2];
+        bool detached=Detached(text);
+        if(block[^2][7..]!=Hash(string.Join("\n",lines))){
+            var keys=lines.Select(l=>Regex.Match(l,"""^[ \t]*(model|model_provider|model_reasoning_effort)[ \t]*=[ \t]*"[^"\r\n]*"[ \t]*$""").Groups[1].Value).ToArray();
+            if((!restoring&&!detached)||keys.Contains("")||!keys.Contains("model")||!keys.Contains("model_provider")||keys.Distinct().Count()!=keys.Length)
+                throw new InvalidOperationException("模型配置被修改，无法安全识别托管字段。已保留配置和密钥。");
+        }
         var body=text[(end+End.Length+1)..];
         var start=body.LastIndexOf("\n# Switcher Plus provider\n",StringComparison.Ordinal);
         var stop=body.IndexOf("# End provider\n",Math.Max(0,start),StringComparison.Ordinal);
         if(start<0||stop<0||!body[start..stop].Contains("[model_providers.switcher_plus]"))throw new IOException("外部 API 配置不完整。");
         body=body.Remove(start,stop+"# End provider\n".Length-start);
-        return Regex.Replace(body,@"(?m)^# Switcher Plus original ([A-Za-z0-9+/=]+)$",
-            m=>Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value)));
+        // Another client may have selected its own provider inside our header.
+        // Retain its live settings instead of resurrecting the old model.
+        if(detached)body=string.Join("\n",lines)+"\n"+body;
+        var root=Regex.Split(body,@"(?m)^[ \t]*\[")[0];
+        var restored=Regex.Replace(body,@"(?m)^# Switcher Plus original ([A-Za-z0-9+/=]+)\r?$",m=>{
+            var line=Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value));
+            var key=Regex.Match(line,@"^[ \t]*(model|model_provider|model_reasoning_effort)[ \t]*=").Groups[1].Value;
+            if(key==""||line.Contains('\n'))throw new InvalidOperationException("原配置标记异常，未写入。");
+            return Regex.IsMatch(root,@"(?m)^[ \t]*"+key+@"[ \t]*=")?"":line;
+        });
+        if(restored.Contains(Begin)||restored.Contains("[model_providers.switcher_plus]")||
+           Regex.IsMatch(restored,"""(?m)^\s*model_provider\s*=\s*["']switcher_plus["']"""))
+            throw new InvalidOperationException("配置仍引用外部 API，已保留密钥。");
+        return restored;
     }
     static string Hash(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    public void Apply(ApiProfile? api,string exe){
+    public List<ApiProfile> Remove(ApiProfile selected,Guid? expectedMarker){
+        var list=Profiles();
+        if(!list.Contains(selected)||ManagedId()!=expectedMarker)
+            throw new InvalidOperationException("配置已变化，请重新打开 API 管理。");
+        if(expectedMarker==selected.Id)WriteConfig(null,"",selected.Id);
+        if(ManagedId()==selected.Id||!Profiles().SequenceEqual(list))
+            throw new InvalidOperationException("配置发生变化，未删除密钥。请重新打开 API 管理。");
+        list.RemoveAll(x=>x.Id==selected.Id);
+        Save(list);
+        return list;
+    }
+    public void Apply(ApiProfile? api,string exe)=>WriteConfig(api,exe,null);
+    void WriteConfig(ApiProfile? api,string exe,Guid? expected){
         var bytes=Read();
         var raw=Decode(bytes);
         if(api==null&&!raw.StartsWith(Begin,StringComparison.Ordinal))return;
-        string body=Strip(raw);
+        if(expected!=null&&Marker(raw)!=expected)throw new InvalidOperationException("配置已变化，未删除。");
+        string body=Strip(raw,api==null);
         if(api!=null){
             api.Endpoint("responses");
             if(string.IsNullOrWhiteSpace(api.Model)||api.Model.Any(char.IsControl)||api.Name.Any(char.IsControl))
@@ -178,6 +221,8 @@ public sealed class ApiStore(string folder,string home)
                 "\nargs = [\"--provider-key\", "+Quote(api.Id.ToString())+"]\ntimeout_ms = 15000\n# End provider\n";
             body=Begin+api.Id+"\n"+lines+"\n# hash "+Hash(lines)+"\n"+End+"\n"+root+body[n..]+section;
         }
+        if(raw.StartsWith(Begin,StringComparison.Ordinal)&&api==null)
+            SecureFiles.AtomicWrite(Config+".before-api-restore",bytes);
         if(!Read().SequenceEqual(bytes))throw new IOException("配置发生变化，请重试。");
         if(api!=null&&!raw.StartsWith(Begin,StringComparison.Ordinal))
             SecureFiles.AtomicWrite(Config+".before-switcher",bytes);

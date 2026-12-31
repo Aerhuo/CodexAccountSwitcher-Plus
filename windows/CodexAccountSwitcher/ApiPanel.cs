@@ -92,7 +92,7 @@ public sealed partial class MainWindow
         ApiProfile? editing=null;
         bool busy=false;
         dlg.Closing+=(_,e)=>e.Cancel=busy;
-        void ShowMode()=>mode.Text=active==null?"当前使用原配置":"外部 API  ·  "+(items.Find(x=>x.Id==active)?.ToString()??"配置缺失，请恢复");
+        void ShowMode()=>mode.Text=active==null?(store.ManagedId()==null?"当前使用原配置":"已切回其他配置 · 删除时会清理残留标记"):"外部 API  ·  "+(items.Find(x=>x.Id==active)?.ToString()??"配置缺失，请恢复");
         void Select(ApiProfile? entry){
             versionPath.IsChecked=entry==null||!ApiProfile.IsRoot(entry.Url);
             editing=entry;key.Clear();name.Text=entry?.Name??"";url.Text=entry?.Url??"";
@@ -137,9 +137,10 @@ public sealed partial class MainWindow
             };
         }
         async Task Apply(ApiProfile? item){
+            if(item==null&&store.ManagedId()==null){active=null;ShowMode();status.Text="当前没有启用外部 API。";return;}
             if(store.Active()!=active||checkingResume||finding||ResumeRunning||runningWarm||State.IsMutating||State.IsAddingAccount||stopping)
                 throw new InvalidOperationException("状态已变化，请稍后重试。");
-            var note=item==null?"恢复切换前的 Codex 配置？":$"启用 {item.Model} · {item.Level} → {item.Url}？\n新请求和项目内容可能发送给该服务商并产生费用。请只使用可信服务。";
+            var note=item==null?(active==null?"保留当前模型和服务，清理切号器残留标记？":"恢复切换前的 Codex 配置？将备份当前配置并还原托管的模型设置。"):$"启用 {item.Model} · {item.Level} → {item.Url}？\n新请求和项目内容可能发送给该服务商并产生费用。请只使用可信服务。";
             if(!Ask(note+"\n影响共用此配置的 Codex 桌面版和 CLI。会取消自动续答等待。")){status.Text="已取消。";return;}
             bool retune=item!=null&&item.Id==active&&editing!=null&&
                 (editing with{Model=item.Model,Effort=item.Effort})==item;
@@ -155,7 +156,10 @@ public sealed partial class MainWindow
                 try{store.Save(updated);}catch{store.Apply(editing,Environment.ProcessPath!);throw;}
                 items=updated;Reload(item);
             }
-            active=item?.Id;ShowMode();status.Text="配置已写入，请重启 Codex 并新建对话。";
+            var cleanupOnly=item==null&&active==null;
+            active=store.Active();ShowMode();
+            if(cleanupOnly){status.Text="已清理残留标记，保留当前配置。";return;}
+            status.Text="配置已写入，请重启 Codex 并新建对话。";
             if(!Ask("现在重启 Codex？正在运行的任务会被中断。选择“否”可稍后手动重启。"))return;
             try{
                 var desktop=new DesktopController(DesktopController.DiscoverAsync);
@@ -184,9 +188,22 @@ public sealed partial class MainWindow
         ActionButton("删除",()=>{
             status.Text="";
             if(editing==null)return Task.CompletedTask;
-            if(active==editing.Id)throw new ArgumentException("请先恢复原配置。");
-            if(Ask("删除本机配置 "+editing.Name+" 和对应密钥？")){
-                var next=items.Where(x=>x.Id!=editing.Id).ToList();store.Save(next);items=next;Reload(items.FirstOrDefault());
+            var selected=editing;
+            active=store.Active();
+            var marker=store.ManagedId();
+            bool enabled=active==selected.Id;
+            if(marker==selected.Id&&(checkingResume||finding||ResumeRunning||runningWarm||State.IsMutating||State.IsAddingAccount||stopping))
+                throw new InvalidOperationException("正在处理其他操作，请稍后重试。");
+            var detail=enabled?"将备份当前配置，恢复原配置，并删除此接口及本机密钥。需要重启 Codex 才能完全生效。":
+                marker==selected.Id?"将保留当前服务和模型，清理残留标记，并删除此接口及本机密钥。":"将删除此接口及本机密钥。";
+            if(Ask("删除「"+selected.Name+"」？\n"+detail)){
+                if(store.Active()!=active)throw new InvalidOperationException("启用状态已变化，请重新确认。");
+                try{items=store.Remove(selected,marker);}
+                finally{active=store.Active();ShowMode();}
+                Reload(items.FirstOrDefault(x=>x.Id==active)??items.FirstOrDefault());
+                status.Text=enabled?"已恢复原配置并删除接口，请重启 Codex。":"已删除接口及本机密钥。";
+            }else{
+                status.Text="已取消。";
             }
             return Task.CompletedTask;
         });

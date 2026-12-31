@@ -47,6 +47,34 @@ store.Apply(item,exe);
 File.AppendAllText(cfg,"\n[extra]\nflag=true\n");
 store.Apply(null,exe);
 Check(File.ReadAllText(cfg)==original+"\n[extra]\nflag=true\n","preserve edits");
+File.WriteAllBytes(cfg,baseline);
+store.Apply(item,exe);
+var managed=File.ReadAllText(cfg);
+File.WriteAllText(cfg,managed.Replace("model = \"demo\"","model = \"changed\"")
+    .Replace("model_provider = \"switcher_plus\"","model_provider = \"openai\""));
+Check(store.Active()==null&&store.ManagedId()==item.Id,"detached provider recognized");
+var remaining=store.Remove(item,item.Id);
+var cleaned=File.ReadAllText(cfg);
+Check(remaining.SequenceEqual(new[]{second})&&store.ManagedId()==null&&
+    cleaned.Contains("model = \"changed\"")&&!cleaned.Contains("original")&&
+    cleaned.Split("model_provider =").Length==2&&!cleaned.Contains("switcher_plus"),"remove detached and preserve current settings");
+store.Apply(null,exe);
+Check(File.ReadAllText(cfg)==cleaned,"repeat restore harmless");
+store.Save([item,second]);
+File.WriteAllBytes(cfg,baseline);
+store.Apply(item,exe);
+try{store.Remove(item,null);throw new Exception("stale");}catch(InvalidOperationException){}
+Check(store.Profiles().Count==2&&store.Active()==item.Id,"reject stale deletion");
+store.Remove(second,item.Id);
+Check(store.Active()==item.Id&&store.Profiles().Single()==item,"remove inactive only");
+File.WriteAllText(cfg,managed.Replace("model = \"demo\"","model = \"changed\""),Encoding.UTF8);
+store.Remove(item,item.Id);
+Check(store.Active()==null&&store.Profiles().Count==0&&File.ReadAllBytes(cfg).SequenceEqual(baseline),"restore edited model and remove active");
+store.Save([item,second]);
+File.WriteAllText(cfg,managed.Replace("# End provider","broken"));
+try{store.Remove(item,item.Id);throw new Exception("broken");}catch(IOException){}
+Check(store.Profiles().Count==2&&File.ReadAllText(cfg).Contains("broken"),"keep credentials if restore fails");
+File.WriteAllBytes(cfg,baseline);
 foreach(string path in new[]{"https://example.invalid/","//example.invalid/balance"}){
     try{item.Endpoint(path);throw new Exception("origin");}catch(ArgumentException){}
 }

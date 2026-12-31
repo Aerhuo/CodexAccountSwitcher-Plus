@@ -27,7 +27,7 @@ Windows x64 上的 Codex 桌面版账号与工作区管理工具。基于 [liuzh
 
 ## 更新与校验
 
-程序默认在启动时及每 6 小时检查本仓库的签名更新清单，隐藏到托盘并空闲后自动更新。可在设置关闭。v1.6.4 的 EXE 没有 Windows 代码签名。可在下载目录运行以下命令，与对应版本的 SHA256SUMS.txt 比对。
+程序默认在启动时及每 6 小时检查本仓库的签名更新清单，隐藏到托盘并空闲后自动更新。可在设置关闭。v1.6.5 的 EXE 没有 Windows 代码签名。可在下载目录运行以下命令，与对应版本的 SHA256SUMS.txt 比对。
 
 ~~~powershell
 Get-FileHash .\Codex-Account-Switcher-windows-x64.exe -Algorithm SHA256
@@ -43,4 +43,4 @@ Get-FileHash .\Codex-Account-Switcher-windows-x64.exe -Algorithm SHA256
 
 脚本编译 Swift 后端，再打包 WPF 前端，在 windows/artifacts 中生成 EXE 和校验文件。若找不到运行库，请用 -SwiftRuntimeDirectory 指定包含 Foundation.dll 的 Swift x64 运行库目录。重新分发前请核对实际打包的 DLL 和对应许可。
 
-本仓库包含 Windows 版本源码。v1.6.4 的源码见 [v1.6.4](https://github.com/Aerhuo/CodexAccountSwitcher-Plus/tree/v1.6.4)。公开构建使用本仓库的项目元数据，不提供私有签名密钥。自行发布分支时请关闭自动更新或更换 WindowsUpdater.cs 中的仓库、更新地址和验证公钥，避免新版本覆盖自己的改动。
+本仓库包含 Windows 版本源码。v1.6.5 的源码见 [v1.6.5](https://github.com/Aerhuo/CodexAccountSwitcher-Plus/tree/v1.6.5)。公开构建使用本仓库的项目元数据，不提供私有签名密钥。自行发布分支时请关闭自动更新或更换 WindowsUpdater.cs 中的仓库、更新地址和验证公钥，避免新版本覆盖自己的改动。
